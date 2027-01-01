@@ -1,86 +1,199 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading.Tasks;
-using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.Rendering;
-using Microsoft.EntityFrameworkCore;
+using System.Security.Claims;
 using BankTransactions.Models;
+using BankTransactions.Services;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 
-namespace BankTransactions.Controllers
+namespace BankTransactions.Controllers;
+
+public sealed class TransactionsController(
+    TransactionFileService fileService,
+    SupabaseTransactionService transactionService,
+    SupabaseAuthService authService,
+    ILogger<TransactionsController> logger) : Controller
 {
-    public class TransactionsController : Controller
+    [HttpGet]
+    public IActionResult Index() => RedirectToAction(nameof(Offline));
+
+    [HttpGet]
+    public IActionResult Offline() => View();
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [RequestSizeLimit(10_500_000)]
+    public async Task<IActionResult> Import(IFormFile? file, CancellationToken cancellationToken)
     {
-        private readonly TransactionDbContext _context;
+        if (file is null || file.Length == 0)
+            return BadRequest(new { message = "Choose a non-empty .xlsx or .json file." });
+        if (file.Length > 10 * 1024 * 1024)
+            return BadRequest(new { message = "Files must be 10 MB or smaller." });
 
-        public TransactionsController(TransactionDbContext context)
+        await using var stream = file.OpenReadStream();
+        var result = Path.GetExtension(file.FileName).ToLowerInvariant() switch
         {
-            _context = context;
+            ".json" => fileService.ImportJson(stream),
+            ".xlsx" => fileService.ImportExcel(stream),
+            _ => new ImportResult([], ["Choose a .xlsx Excel workbook or a .json transaction file."])
+        };
+
+        if (result.Errors.Count > 0)
+            return BadRequest(new { message = "The file was not imported. Correct the listed issues and try again.", errors = result.Errors });
+
+        return Ok(new { transactions = result.Transactions, count = result.Transactions.Count });
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [RequestSizeLimit(5_000_000)]
+    public IActionResult Export([FromBody] List<TransactionRecord>? transactions)
+    {
+        if (transactions is null)
+            return BadRequest(new { message = "A transaction list is required." });
+        if (transactions.Count > TransactionFileService.MaximumTransactions)
+            return BadRequest(new { message = $"A file can contain at most {TransactionFileService.MaximumTransactions:N0} transactions." });
+        if (transactions.Any(transaction => transaction is null))
+            return BadRequest(new { message = "Every transaction must be an object." });
+
+        var errors = transactions.SelectMany((record, index) =>
+            TransactionFileService.ValidateRecord(record).Select(error => $"Transaction {index + 1}: {error}")).ToArray();
+        if (errors.Length > 0)
+            return BadRequest(new { message = "One or more transactions are invalid.", errors });
+
+        var bytes = fileService.ExportExcel(transactions);
+        return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            $"transactions-{DateTime.UtcNow:yyyy-MM-dd}.xlsx");
+    }
+
+    [Authorize]
+    [HttpGet]
+    public async Task<IActionResult> Online(CancellationToken cancellationToken)
+    {
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier)!;
+        var accessToken = await authService.GetValidAccessTokenAsync(User, HttpContext, cancellationToken);
+        if (accessToken is null)
+            return RedirectToAction("Index", "Auth");
+
+        try
+        {
+            var records = await transactionService.GetAllAsync(userId, accessToken, cancellationToken);
+            return View(records);
         }
-
-        // GET: Transactions
-        public async Task<IActionResult> Index()
+        catch (SupabaseApiException exception)
         {
-            return View(await _context.Transactions.ToListAsync());
+            logger.LogWarning("Supabase transaction read failed: {Reason}", exception.UserMessage);
+            TempData["Error"] = exception.UserMessage;
+            return View(Array.Empty<TransactionRecord>());
         }
-
-
-
-        // GET: Transactions/AddorEdit
-        public IActionResult AddorEdit(int id=0)
+        catch (HttpRequestException)
         {
-            if (id == 0)
+            TempData["Error"] = "Could not reach Supabase. Check your connection and try again.";
+            return View(Array.Empty<TransactionRecord>());
+        }
+    }
+
+    [Authorize]
+    [HttpGet]
+    public async Task<IActionResult> Edit(long? id, CancellationToken cancellationToken)
+    {
+        var transaction = new TransactionRecord { Date = DateOnly.FromDateTime(DateTime.Today) };
+        if (id.HasValue)
+        {
+            var accessToken = await authService.GetValidAccessTokenAsync(User, HttpContext, cancellationToken);
+            if (accessToken is null)
+                return RedirectToAction("Index", "Auth");
+
+            try
             {
-                return View(new Transaction());
+                transaction = await transactionService.GetAsync(
+                    id.Value, User.FindFirstValue(ClaimTypes.NameIdentifier)!, accessToken, cancellationToken)
+                    ?? throw new InvalidOperationException("Transaction not found.");
+            }
+            catch (InvalidOperationException)
+            {
+                return NotFound();
+            }
+            catch (SupabaseApiException exception)
+            {
+                TempData["Error"] = exception.UserMessage;
+                return RedirectToAction(nameof(Online));
+            }
+            catch (HttpRequestException)
+            {
+                TempData["Error"] = "Could not reach Supabase. Check your connection and try again.";
+                return RedirectToAction(nameof(Online));
+            }
+        }
+
+        return View(transaction);
+    }
+
+    [Authorize]
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> Save(TransactionRecord transaction, CancellationToken cancellationToken)
+    {
+        if (!ModelState.IsValid)
+            return View("Edit", transaction);
+
+        var accessToken = await authService.GetValidAccessTokenAsync(User, HttpContext, cancellationToken);
+        if (accessToken is null)
+            return RedirectToAction("Index", "Auth");
+
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier)!;
+        try
+        {
+            if (transaction.Id.HasValue)
+            {
+                if (!await transactionService.UpdateAsync(transaction, userId, accessToken, cancellationToken))
+                    return NotFound();
             }
             else
             {
-                return View(_context.Transactions.Find(id));
+                await transactionService.CreateAsync(transaction, userId, accessToken, cancellationToken);
             }
-        }
 
-        // POST: Transactions/AddorEdit
-        // To protect from overposting attacks, enable the specific properties you want to bind to.
-        // For more details, see http://go.microsoft.com/fwlink/?LinkId=317598.
-        [HttpPost]
-        [ValidateAntiForgeryToken]
-        public async Task<IActionResult> AddorEdit([Bind("TransactionId,AccountNumber,BeneficiaryName,BankName,SwiftCode,Amount,Date")] Transaction transaction)
+            TempData["Notice"] = "Transaction saved.";
+            return RedirectToAction(nameof(Online));
+        }
+        catch (SupabaseApiException exception)
         {
-            if (ModelState.IsValid)
-            {
-                if (transaction.TransactionId == 0)
-                {
-                    transaction.Date = DateTime.Now;
-                    _context.Add(transaction);
-                }
-                else
-                {
-                    _context.Update(transaction);
-                }
-                await _context.SaveChangesAsync();
-                return RedirectToAction(nameof(Index));
-            }
-            return View(transaction);
+            logger.LogWarning("Supabase transaction save failed: {Reason}", exception.UserMessage);
+            ModelState.AddModelError(string.Empty, exception.UserMessage);
+            return View("Edit", transaction);
         }
-
-
-
-
-
-
-        // POST: Transactions/Delete/5
-        [HttpPost, ActionName("Delete")]
-        [ValidateAntiForgeryToken]
-        public async Task<IActionResult> DeleteConfirmed(int id)
+        catch (HttpRequestException)
         {
-            var transaction = await _context.Transactions.FindAsync(id);
-            if (transaction != null)
-            {
-                _context.Transactions.Remove(transaction);
-            }
-
-            await _context.SaveChangesAsync();
-            return RedirectToAction(nameof(Index));
+            ModelState.AddModelError(string.Empty, "Could not reach Supabase. Check your connection and try again.");
+            return View("Edit", transaction);
         }
+    }
+
+    [Authorize]
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> Delete(long id, CancellationToken cancellationToken)
+    {
+        var accessToken = await authService.GetValidAccessTokenAsync(User, HttpContext, cancellationToken);
+        if (accessToken is null)
+            return RedirectToAction("Index", "Auth");
+
+        try
+        {
+            if (!await transactionService.DeleteAsync(
+                id, User.FindFirstValue(ClaimTypes.NameIdentifier)!, accessToken, cancellationToken))
+                return NotFound();
+
+            TempData["Notice"] = "Transaction deleted.";
+        }
+        catch (SupabaseApiException exception)
+        {
+            TempData["Error"] = exception.UserMessage;
+        }
+        catch (HttpRequestException)
+        {
+            TempData["Error"] = "Could not reach Supabase. Check your connection and try again.";
+        }
+
+        return RedirectToAction(nameof(Online));
     }
 }

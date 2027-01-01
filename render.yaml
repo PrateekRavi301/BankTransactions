@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: ledgerly
+    runtime: docker
+    plan: free
+    healthCheckPath: /
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: ASPNETCORE_HTTP_PORTS
+        value: "8080"
+      - key: Supabase__Url
+        sync: false
+      - key: Supabase__AnonKey
+        sync: false

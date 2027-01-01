@@ -1,0 +1,67 @@
+@model BankTransactions.Models.AuthPageViewModel
+@{
+    ViewData["Title"] = "Online account";
+}
+
+<div class="row justify-content-center py-4">
+    <div class="col-xl-9">
+        <div class="mb-4">
+            <p class="eyebrow mb-2">ONLINE MODE</p>
+            <h1>Sign in to your account</h1>
+            <p class="text-secondary">Your transactions are stored in your configured Supabase project.</p>
+        </div>
+        @if (!string.IsNullOrWhiteSpace(Model.Notice))
+        {
+            <div class="alert alert-info" role="status">@Model.Notice</div>
+        }
+        @if (!string.IsNullOrWhiteSpace(Model.Error))
+        {
+            <div class="alert alert-danger" role="alert">@Model.Error</div>
+        }
+        <div asp-validation-summary="All" class="text-danger mb-3"></div>
+        @if (!Model.SupabaseConfigured)
+        {
+            <div class="alert alert-warning" role="status">
+                Online mode is not configured yet. Set <code>Supabase__Url</code> and <code>Supabase__AnonKey</code> as environment variables after creating the Supabase schema.
+            </div>
+        }
+        <div class="row g-4">
+            <div class="col-md-6">
+                <section class="mode-card h-100">
+                    <h2 class="h4">Welcome back</h2>
+                    <form asp-action="Login" method="post">
+                        <div class="mb-3">
+                            <label class="form-label" for="login-email">Email</label>
+                            <input id="login-email" class="form-control" name="Email" type="email" autocomplete="username" required />
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label" for="login-password">Password</label>
+                            <input id="login-password" class="form-control" name="Password" type="password" autocomplete="current-password" required />
+                        </div>
+                        <button class="btn btn-primary w-100" type="submit" disabled="@(!Model.SupabaseConfigured)">Sign in</button>
+                    </form>
+                </section>
+            </div>
+            <div class="col-md-6">
+                <section class="mode-card h-100">
+                    <h2 class="h4">New to Ledgerly?</h2>
+                    <form asp-action="Register" method="post">
+                        <div class="mb-3">
+                            <label class="form-label" for="register-email">Email</label>
+                            <input id="register-email" class="form-control" name="Email" type="email" autocomplete="email" required />
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label" for="register-password">Password <span class="text-secondary small">(at least 8 characters)</span></label>
+                            <input id="register-password" class="form-control" name="Password" type="password" minlength="8" maxlength="72" autocomplete="new-password" required />
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label" for="register-confirm">Confirm password</label>
+                            <input id="register-confirm" class="form-control" name="ConfirmPassword" type="password" minlength="8" maxlength="72" autocomplete="new-password" required />
+                        </div>
+                        <button class="btn btn-outline-primary w-100" type="submit" disabled="@(!Model.SupabaseConfigured)">Create account</button>
+                    </form>
+                </section>
+            </div>
+        </div>
+    </div>
+</div>
