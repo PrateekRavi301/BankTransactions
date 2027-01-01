@@ -69,12 +69,12 @@ public sealed class TransactionsController(
     public async Task<IActionResult> Online(CancellationToken cancellationToken)
     {
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier)!;
-        var accessToken = await authService.GetValidAccessTokenAsync(User, HttpContext, cancellationToken);
-        if (accessToken is null)
-            return RedirectToAction("Index", "Auth");
-
         try
         {
+            var accessToken = await authService.GetValidAccessTokenAsync(User, HttpContext, cancellationToken);
+            if (accessToken is null)
+                return RedirectToAction("Index", "Auth");
+
             var records = await transactionService.GetAllAsync(userId, accessToken, cancellationToken);
             return View(records);
         }
@@ -98,12 +98,12 @@ public sealed class TransactionsController(
         var transaction = new TransactionRecord { Date = DateOnly.FromDateTime(DateTime.Today) };
         if (id.HasValue)
         {
-            var accessToken = await authService.GetValidAccessTokenAsync(User, HttpContext, cancellationToken);
-            if (accessToken is null)
-                return RedirectToAction("Index", "Auth");
-
             try
             {
+                var accessToken = await authService.GetValidAccessTokenAsync(User, HttpContext, cancellationToken);
+                if (accessToken is null)
+                    return RedirectToAction("Index", "Auth");
+
                 transaction = await transactionService.GetAsync(
                     id.Value, User.FindFirstValue(ClaimTypes.NameIdentifier)!, accessToken, cancellationToken)
                     ?? throw new InvalidOperationException("Transaction not found.");
@@ -135,13 +135,13 @@ public sealed class TransactionsController(
         if (!ModelState.IsValid)
             return View("Edit", transaction);
 
-        var accessToken = await authService.GetValidAccessTokenAsync(User, HttpContext, cancellationToken);
-        if (accessToken is null)
-            return RedirectToAction("Index", "Auth");
-
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier)!;
         try
         {
+            var accessToken = await authService.GetValidAccessTokenAsync(User, HttpContext, cancellationToken);
+            if (accessToken is null)
+                return RedirectToAction("Index", "Auth");
+
             if (transaction.Id.HasValue)
             {
                 if (!await transactionService.UpdateAsync(transaction, userId, accessToken, cancellationToken))
@@ -173,12 +173,12 @@ public sealed class TransactionsController(
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Delete(long id, CancellationToken cancellationToken)
     {
-        var accessToken = await authService.GetValidAccessTokenAsync(User, HttpContext, cancellationToken);
-        if (accessToken is null)
-            return RedirectToAction("Index", "Auth");
-
         try
         {
+            var accessToken = await authService.GetValidAccessTokenAsync(User, HttpContext, cancellationToken);
+            if (accessToken is null)
+                return RedirectToAction("Index", "Auth");
+
             if (!await transactionService.DeleteAsync(
                 id, User.FindFirstValue(ClaimTypes.NameIdentifier)!, accessToken, cancellationToken))
                 return NotFound();

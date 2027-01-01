@@ -14,9 +14,15 @@ html {
 }
 
 body {
+  display: flex;
+  flex-direction: column;
   min-height: 100vh;
   background: #f7f8fa;
   color: #202939;
+}
+
+.page-content {
+  flex: 1 0 auto;
 }
 
 .navbar {
@@ -112,12 +118,15 @@ h2 {
 }
 
 footer {
-  align-items: center;
-  display: flex;
-  gap: 1rem;
-  justify-content: space-between;
+  flex: 0 0 auto;
   margin-top: 3rem;
   padding: 1.25rem 0;
+}
+
+footer .container {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
 }
 
 @media (max-width: 575.98px) {
@@ -126,7 +135,12 @@ footer {
   }
 
   footer {
+    margin-top: 2rem;
+  }
+
+  footer .container {
     align-items: flex-start;
     flex-direction: column;
+    gap: 0.5rem;
   }
 }
