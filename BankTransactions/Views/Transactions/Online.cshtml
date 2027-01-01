@@ -1,0 +1,59 @@
+@model IReadOnlyList<BankTransactions.Models.TransactionRecord>
+@{
+    ViewData["Title"] = "Online tracker";
+    var income = Model.Where(transaction => transaction.Kind == "Income").Sum(transaction => transaction.Amount);
+    var expenses = Model.Where(transaction => transaction.Kind == "Expense").Sum(transaction => transaction.Amount);
+}
+
+<div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4">
+    <div>
+        <p class="eyebrow mb-1">SUPABASE ACCOUNT · ONLINE</p>
+        <h1 class="mb-1">Your transactions</h1>
+        <p class="text-secondary mb-0">Only you can read and manage transactions in your account.</p>
+    </div>
+    <a asp-action="Edit" class="btn btn-primary"><i class="fa-solid fa-plus me-1"></i> Add transaction</a>
+</div>
+<div class="row g-3 mb-4">
+    <div class="col-md-4"><div class="summary-card"><span>Income</span><strong>@income.ToString("N2")</strong></div></div>
+    <div class="col-md-4"><div class="summary-card"><span>Expenses</span><strong>@expenses.ToString("N2")</strong></div></div>
+    <div class="col-md-4"><div class="summary-card"><span>Net</span><strong>@((income - expenses).ToString("N2"))</strong></div></div>
+</div>
+<section class="mode-card">
+    <div class="d-flex justify-content-end mb-3">
+        <input id="online-search" class="form-control search-input" type="search" placeholder="Search transactions…" aria-label="Search transactions" />
+    </div>
+    <div class="table-responsive">
+        <table class="table align-middle">
+            <thead><tr><th>Date</th><th>Payee</th><th>Bank</th><th>Category</th><th>Type</th><th class="text-end">Amount</th><th></th></tr></thead>
+            <tbody id="online-transaction-rows">
+                <tr data-empty-row="true" hidden="@(Model.Count > 0)"><td class="text-secondary py-4 text-center" colspan="7">No online transactions yet. Add one to get started.</td></tr>
+                @foreach (var transaction in Model)
+                {
+                    <tr class="online-transaction-row">
+                        <td>@transaction.Date.ToString("yyyy-MM-dd")</td>
+                        <td>
+                            <strong>@transaction.BeneficiaryName</strong>
+                            <div class="small text-secondary">Account @transaction.AccountNumber</div>
+                        </td>
+                        <td>@transaction.BankName</td>
+                        <td>@(string.IsNullOrWhiteSpace(transaction.Category) ? "—" : transaction.Category)</td>
+                        <td><span class="badge @(transaction.Kind == "Income" ? "text-bg-success" : "text-bg-secondary")">@transaction.Kind</span></td>
+                        <td class="text-end">@transaction.Amount.ToString("N2")</td>
+                        <td>
+                            <div class="d-flex gap-2 justify-content-end">
+                                <a asp-action="Edit" asp-route-id="@transaction.Id" class="btn btn-sm btn-outline-primary">Edit</a>
+                                <form asp-action="Delete" asp-route-id="@transaction.Id" method="post" onsubmit="return confirm('Delete this transaction?')">
+                                    <button class="btn btn-sm btn-outline-danger" type="submit">Delete</button>
+                                </form>
+                            </div>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</section>
+
+@section Scripts {
+    <script src="~/js/online.js" asp-append-version="true"></script>
+}

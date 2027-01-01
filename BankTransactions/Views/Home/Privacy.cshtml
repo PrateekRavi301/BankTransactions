@@ -1,6 +1,6 @@
 ﻿@{
-    ViewData["Title"] = "Privacy Policy";
+    ViewData["Title"] = "Privacy";
 }
 <h1>@ViewData["Title"]</h1>
-
-<p>Use this page to detail your site's privacy policy.</p>
+<p><strong>Offline mode:</strong> transactions are held in the current page's memory. Files are sent to this app only for in-memory validation/conversion; the app does not save the upload or transaction list. Export your work before reloading or leaving the page.</p>
+<p><strong>Online mode:</strong> Supabase Auth manages sign-in. Transaction rows are stored in the configured Supabase project and protected by row-level security. The app keeps Supabase access and refresh tokens in an encrypted, HTTP-only authentication cookie; it does not use a service-role key.</p>
