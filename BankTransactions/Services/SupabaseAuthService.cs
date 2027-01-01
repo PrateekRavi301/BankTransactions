@@ -50,11 +50,20 @@ public sealed class SupabaseAuthService(HttpClient httpClient, IOptions<Supabase
             return null;
         }
 
-        var refreshed = await SendForSessionAsync(
-            "token?grant_type=refresh_token",
-            new RefreshRequest(refreshToken),
-            cancellationToken,
-            failOnHttpError: false);
+        SupabaseSession? refreshed;
+        try
+        {
+            refreshed = await SendForSessionAsync(
+                "token?grant_type=refresh_token",
+                new RefreshRequest(refreshToken),
+                cancellationToken,
+                failOnHttpError: false);
+        }
+        catch (SupabaseAuthException)
+        {
+            await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            return null;
+        }
         if (refreshed is null)
         {
             await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
@@ -119,14 +128,9 @@ public sealed class SupabaseAuthService(HttpClient httpClient, IOptions<Supabase
             if (!failOnHttpError)
                 return null;
 
-            throw new SupabaseAuthException(response.StatusCode switch
-            {
-                HttpStatusCode.TooManyRequests => "Too many sign-in attempts. Wait a moment and try again.",
-                HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized => path.StartsWith("token?grant_type=password", StringComparison.Ordinal)
-                    ? "Email or password is incorrect."
-                    : "The account could not be created. Check the email and password, or sign in if you already have an account.",
-                _ => "Supabase authentication is temporarily unavailable. Try again later."
-            });
+            var isSignUp = path == "signup";
+            var errorCode = await ReadErrorCodeAsync(response, cancellationToken);
+            throw new SupabaseAuthException(GetUserMessage(response.StatusCode, errorCode, isSignUp));
         }
 
         AuthResponse? result;
@@ -139,15 +143,80 @@ public sealed class SupabaseAuthService(HttpClient httpClient, IOptions<Supabase
             throw new SupabaseAuthException("Supabase returned an unreadable authentication response.");
         }
 
-        if (string.IsNullOrWhiteSpace(result?.AccessToken) || string.IsNullOrWhiteSpace(result.User?.Id))
-            return null;
+        if (string.IsNullOrWhiteSpace(result?.AccessToken))
+        {
+            if (path == "signup"
+                && !string.IsNullOrWhiteSpace(result?.User?.Id)
+                && !string.IsNullOrWhiteSpace(result.User.Email))
+                return null;
+
+            throw new SupabaseAuthException("Supabase returned an incomplete authentication response. Check the Supabase Auth configuration.");
+        }
+
+        if (string.IsNullOrWhiteSpace(result.User?.Id) || string.IsNullOrWhiteSpace(result.User.Email))
+        {
+            throw new SupabaseAuthException("Supabase returned an incomplete authentication response. Check the Supabase Auth configuration.");
+        }
 
         var email = result.User.Email;
-        if (string.IsNullOrWhiteSpace(email))
-            throw new SupabaseAuthException("Supabase did not return an email address for this account.");
-
         var expiresAt = result.ExpiresAt ?? DateTimeOffset.UtcNow.AddSeconds(result.ExpiresIn ?? 3600).ToUnixTimeSeconds();
         return new SupabaseSession(result.AccessToken, result.RefreshToken, expiresAt, result.User.Id, email);
+    }
+
+    private static async Task<string?> ReadErrorCodeAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var json = await JsonDocument.ParseAsync(
+                await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken);
+            if (json.RootElement.ValueKind != JsonValueKind.Object)
+                return null;
+
+            foreach (var propertyName in new[] { "error_code", "code" })
+            {
+                if (json.RootElement.TryGetProperty(propertyName, out var value)
+                    && value.ValueKind == JsonValueKind.String)
+                    return value.GetString();
+            }
+        }
+        catch (JsonException)
+        {
+            // Provider error bodies are untrusted; the status-code fallback remains safe.
+        }
+        catch (IOException)
+        {
+            // Provider error bodies are untrusted; the status-code fallback remains safe.
+        }
+
+        return null;
+    }
+
+    private static string GetUserMessage(HttpStatusCode statusCode, string? errorCode, bool isSignUp)
+    {
+        var message = errorCode?.ToLowerInvariant() switch
+        {
+            "weak_password" => "This password does not meet the Supabase password policy. Choose a stronger password.",
+            "signup_disabled" or "email_provider_disabled" => "New account registration is disabled in Supabase Auth. Enable email sign-ups in the Supabase project.",
+            "over_email_send_rate_limit" or "email_rate_limit_exceeded" => "Supabase's email confirmation rate limit was reached. Wait before trying again, or review the project's Auth email settings.",
+            "email_not_confirmed" => "Confirm your email address before signing in.",
+            "email_address_invalid" or "validation_failed" => isSignUp
+                ? "Supabase rejected this email address. Check that it is valid and review the project's Auth email settings."
+                : "Email or password is incorrect.",
+            "user_already_exists" or "email_exists" => "An account with this email may already exist. Try signing in instead.",
+            _ => null
+        };
+
+        if (message is not null)
+            return message;
+        if (statusCode == HttpStatusCode.TooManyRequests)
+            return "Too many authentication attempts. Wait a moment and try again.";
+        if (statusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized)
+            return isSignUp
+                ? "Supabase rejected account registration. Check the Supabase Auth settings and try again."
+                : "Email or password is incorrect.";
+        if ((int)statusCode == 422)
+            return "Supabase rejected account registration. Check the Supabase Auth settings and try again.";
+        return "Supabase authentication is temporarily unavailable. Try again later.";
     }
 
     private void EnsureConfigured()

@@ -68,7 +68,7 @@ public sealed class AuthController(SupabaseAuthService authService, ILogger<Auth
             var session = await authService.SignUpAsync(input, cancellationToken);
             if (session is null)
             {
-                TempData["Notice"] = "Account created. Check your email to confirm your address, then sign in.";
+                TempData["Notice"] = "If this email can be registered, check your inbox for a confirmation link. If you already have an account, sign in.";
                 return RedirectToAction(nameof(Index));
             }
 
