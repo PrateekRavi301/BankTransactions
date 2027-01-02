@@ -54,6 +54,41 @@ The deploy hook only asks Render to start a deployment; Render builds and deploy
 
 This repository does not create cloud services, configure live accounts, or deploy anything.
 
+## Automated Supabase staging tests
+
+The separate `.github/workflows/staging-integration.yml` workflow exercises sign-in, transaction create/read/update/delete, and database RLS isolation against a **dedicated staging Supabase project**. It runs automatically after pushes to `master` and can be started manually from the Actions tab using the `master` branch. It does not run for pull requests or fork events, never calls signup, and never uses a service-role key. The regular PR-safe build/test and Render deployment workflow is unchanged.
+
+### One-time staging setup
+
+1. Create a separate Supabase project for staging. Do not point this workflow at the production project's URL or credentials. In the staging project's SQL Editor, apply [`supabase/schema.sql`](supabase/schema.sql), then run [`supabase/staging-test-guard.sql`](supabase/staging-test-guard.sql) after replacing `REPLACE_WITH_STAGING_PROJECT_REF` with the staging project's ref. Run the guard script only on staging. It exposes only the enabled flag and project ref to the anon role; its RLS policy grants no writes. The test reads this guard before either test user signs in, and stops if it is absent, disabled, or has a different project ref.
+2. In staging Supabase Auth, create two dedicated test users, for example `STAGING_USER_A` and `STAGING_USER_B`, with different email addresses and passwords. Confirm both accounts in Supabase before adding their credentials to GitHub. Do not use personal or production user accounts.
+3. In the GitHub repository, go to **Settings > Environments** and create an environment named exactly `supabase-staging`. Add these exact values as **environment secrets** for that environment:
+
+   | Secret name | Value |
+   | --- | --- |
+   | `STAGING_SUPABASE_URL` | Staging project's HTTPS URL, `https://<project-ref>.supabase.co` |
+   | `STAGING_SUPABASE_PROJECT_REF` | The staging project ref shown in that URL |
+   | `STAGING_SUPABASE_ANON_KEY` | Staging project's anon/publishable key only |
+   | `STAGING_TARGET_CONFIRMATION` | Exactly `I_CONFIRM_THIS_IS_A_DEDICATED_STAGING_PROJECT` |
+   | `STAGING_USER_A_EMAIL` | Email of the first confirmed staging-only test user |
+   | `STAGING_USER_A_PASSWORD` | Password for the first staging-only test user |
+   | `STAGING_USER_B_EMAIL` | Email of the second confirmed staging-only test user |
+   | `STAGING_USER_B_PASSWORD` | Password for the second staging-only test user |
+
+   Keep these credentials only in the `supabase-staging` environment; never put them in repository files, workflow YAML, command-line arguments, or logs. The test setup validates HTTPS and requires the URL host to exactly match `STAGING_SUPABASE_PROJECT_REF`. It rejects Supabase service-role/secret keys and requires the explicit staging confirmation. These checks help prevent accidental misconfiguration; verify the project ref in the Supabase dashboard yourself before saving secrets. Never store production credentials in this environment.
+
+### What the test does
+
+The test signs in as both pre-created users, creates a transaction with a unique run marker as user A, confirms A can read and update it, and probes the same row by ID as user B without an application-level `user_id` filter. User B must receive no visible row and must be unable to update or delete it. Non-200 responses, malformed responses, and authorization errors fail the test; an error is never counted as an empty result. The test removes only the row ID it created under user A's identity in a `finally` cleanup and verifies the row is gone. If creation succeeds but the response cannot be parsed, cleanup searches user A's records for the run's unique marker and removes only matching rows. Cleanup or verification failures fail the workflow.
+
+If any required secret is missing, the workflow reports that staging tests were skipped and does not send requests to Supabase. When run locally without staging variables, the integration test is reported as skipped while the deterministic configuration guard tests still run. With all staging settings supplied in the process environment, run:
+
+```powershell
+dotnet test .\BankTransactions.StagingTests\BankTransactions.StagingTests.csproj --configuration Release
+```
+
+To run manually, open **Actions > Supabase staging integration > Run workflow**, select `master`, and start the run. GitHub must have the `supabase-staging` environment secrets configured; missing secrets skip the live test. No account creation, Supabase configuration change, Render deployment, or production access is performed by this workflow.
+
 ## Data model and legacy migration
 
 Online transactions are stored in Postgres with a numeric amount, date, income/expense kind, optional category/notes, and the original account, beneficiary, bank, and SWIFT fields. `user_id` is assigned by the app from the authenticated Supabase identity and independently enforced by RLS.
@@ -64,4 +99,7 @@ The original SQL Server EF migration is retained as historical source, not used 
 
 ```powershell
 dotnet test .\BankTransactions.sln
+dotnet test .\BankTransactions.StagingTests\BankTransactions.StagingTests.csproj --configuration Release
 ```
+
+The separate staging test command runs local configuration guard tests and skips its live Supabase test unless all staging environment variables are present.

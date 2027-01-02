@@ -1,0 +1,85 @@
+name: Supabase staging integration
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  staging-integration:
+    name: Staging auth, CRUD, and RLS
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    environment: supabase-staging
+    steps:
+      - name: Check staging configuration
+        id: staging
+        env:
+          STAGING_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+          STAGING_SUPABASE_PROJECT_REF: ${{ secrets.STAGING_SUPABASE_PROJECT_REF }}
+          STAGING_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+          STAGING_TARGET_CONFIRMATION: ${{ secrets.STAGING_TARGET_CONFIRMATION }}
+          STAGING_USER_A_EMAIL: ${{ secrets.STAGING_USER_A_EMAIL }}
+          STAGING_USER_A_PASSWORD: ${{ secrets.STAGING_USER_A_PASSWORD }}
+          STAGING_USER_B_EMAIL: ${{ secrets.STAGING_USER_B_EMAIL }}
+          STAGING_USER_B_PASSWORD: ${{ secrets.STAGING_USER_B_PASSWORD }}
+        run: |
+          if [[ -z "${STAGING_SUPABASE_URL}" || \
+                -z "${STAGING_SUPABASE_PROJECT_REF}" || \
+                -z "${STAGING_SUPABASE_ANON_KEY}" || \
+                -z "${STAGING_TARGET_CONFIRMATION}" || \
+                -z "${STAGING_USER_A_EMAIL}" || \
+                -z "${STAGING_USER_A_PASSWORD}" || \
+                -z "${STAGING_USER_B_EMAIL}" || \
+                -z "${STAGING_USER_B_PASSWORD}" ]]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Staging integration tests skipped"
+              echo "Configure all required secrets in the \`supabase-staging\` GitHub environment to enable staging tests."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          python - <<'PY'
+          import os
+          import re
+          from urllib.parse import urlparse
+
+          project_ref = os.environ["STAGING_SUPABASE_PROJECT_REF"]
+          url = urlparse(os.environ["STAGING_SUPABASE_URL"])
+          valid_ref = re.fullmatch(r"[a-z0-9-]{1,63}", project_ref) is not None
+          if not valid_ref or url.scheme != "https" or url.hostname != f"{project_ref}.supabase.co" or url.port not in (None, 443) or url.username or url.password or url.query or url.fragment:
+              raise SystemExit("Staging endpoint check failed. Verify the staging project ref and URL; no test requests were sent.")
+
+          if os.environ["STAGING_TARGET_CONFIRMATION"] != "I_CONFIRM_THIS_IS_A_DEDICATED_STAGING_PROJECT":
+              raise SystemExit("Staging target confirmation is invalid; no test requests were sent.")
+          PY
+
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+
+      - name: Check out repository
+        if: steps.staging.outputs.configured == 'true'
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 8
+        if: steps.staging.outputs.configured == 'true'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Run isolated staging tests
+        if: steps.staging.outputs.configured == 'true'
+        env:
+          STAGING_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+          STAGING_SUPABASE_PROJECT_REF: ${{ secrets.STAGING_SUPABASE_PROJECT_REF }}
+          STAGING_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+          STAGING_TARGET_CONFIRMATION: ${{ secrets.STAGING_TARGET_CONFIRMATION }}
+          STAGING_USER_A_EMAIL: ${{ secrets.STAGING_USER_A_EMAIL }}
+          STAGING_USER_A_PASSWORD: ${{ secrets.STAGING_USER_A_PASSWORD }}
+          STAGING_USER_B_EMAIL: ${{ secrets.STAGING_USER_B_EMAIL }}
+          STAGING_USER_B_PASSWORD: ${{ secrets.STAGING_USER_B_PASSWORD }}
+        run: dotnet test .\BankTransactions.StagingTests\BankTransactions.StagingTests.csproj --configuration Release

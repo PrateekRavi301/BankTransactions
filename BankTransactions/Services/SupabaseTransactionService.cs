@@ -41,7 +41,7 @@ public sealed class SupabaseTransactionService(HttpClient httpClient, IOptions<S
         return records.SingleOrDefault();
     }
 
-    public async Task CreateAsync(
+    public async Task<long> CreateAsync(
         TransactionRecord transaction, string userId, string accessToken, CancellationToken cancellationToken)
     {
         using var response = await SendAsync(
@@ -51,6 +51,13 @@ public sealed class SupabaseTransactionService(HttpClient httpClient, IOptions<S
             cancellationToken,
             new TransactionPayload(transaction, userId));
         EnsureSuccess(response);
+
+        var created = await response.Content.ReadFromJsonAsync<List<CreatedTransaction>>(
+            JsonOptions, cancellationToken);
+        if (created is not [{ Id: > 0 } transactionRow] || created.Count != 1)
+            throw new SupabaseApiException("Supabase did not confirm the created transaction. Verify the table permissions and row-level security policies.");
+
+        return transactionRow.Id;
     }
 
     public async Task<bool> UpdateAsync(
@@ -174,5 +181,11 @@ public sealed class SupabaseTransactionService(HttpClient httpClient, IOptions<S
 
         [JsonPropertyName("notes")]
         public string Notes { get; }
+    }
+
+    private sealed class CreatedTransaction
+    {
+        [JsonPropertyName("id")]
+        public long Id { get; init; }
     }
 }
